@@ -5,6 +5,8 @@
 let audioInstance: HTMLAudioElement | null = null;
 let isMutedState = false;
 let isAlarmActiveState = false;
+let liveAlarmActiveState = false;
+let replayAlarmActiveState = false;
 let pendingAlarmPlayback = false;
 
 // Initialize mute state from localStorage
@@ -56,7 +58,7 @@ if (typeof window !== "undefined") {
  * When active=true, /alert.mp3 will play (and loop) until active=false or muted.
  * If blocked by browser autoplay, it will immediately sound upon the first click anywhere.
  */
-export function setAlarmActive(active: boolean) {
+function applyAlarmState(active: boolean) {
   if (typeof window === "undefined") return;
   isAlarmActiveState = active;
 
@@ -84,6 +86,18 @@ export function setAlarmActive(active: boolean) {
     pendingAlarmPlayback = false;
     stopAlertSound();
   }
+}
+
+/** Set the alarm state for live alerts without overriding a replayed leak. */
+export function setAlarmActive(active: boolean) {
+  liveAlarmActiveState = active;
+  applyAlarmState(liveAlarmActiveState || replayAlarmActiveState);
+}
+
+/** Set the alarm state for Time Machine replay without overriding live alerts. */
+export function setReplayAlarmActive(active: boolean) {
+  replayAlarmActiveState = active;
+  applyAlarmState(liveAlarmActiveState || replayAlarmActiveState);
 }
 
 /**

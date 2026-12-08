@@ -13,6 +13,7 @@ import {
 } from "@/lib/incidentPlayback";
 import { FLOW_NOMINAL_LPM } from "@/lib/friendTelemetry";
 import type { FriendSensorRow } from "@/db/friendClient";
+import { setReplayAlarmActive } from "@/lib/sound";
 import {
   Play,
   Pause,
@@ -186,6 +187,11 @@ export function RigTimeMachine({ onFrameUpdate, onExit }: RigTimeMachineProps) {
   const currentFrame = calculatePlaybackFrame(scenario, elapsedSec);
   const progressPct = duration > 0 ? (elapsedSec / duration) * 100 : 0;
   const hasLeak = (currentFrame?.alerts.length ?? 0) > 0;
+
+  useEffect(() => {
+    setReplayAlarmActive(hasLeak);
+    return () => setReplayAlarmActive(false);
+  }, [hasLeak]);
 
   return (
     <div
