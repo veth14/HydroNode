@@ -2,7 +2,7 @@
 // src/components/rig/Pipeline3DCanvas.tsx
 // 3D GLB pipeline viewer using React Three Fiber + Drei.
 // Renders /public/pipeline.glb on a physical testboard with floating telemetry overlays.
-// Architecture: 4 zones, 4 junctions × 2 sensors (flow + pressure) = 8 sensors total.
+// Architecture: 3 zones (S1→S2, S2→S3, S3→S4), 4 junctions × 2 sensors (flow + pressure) = 8 sensors total.
 // Live-only mode — no simulation injection.
 
 import {
@@ -36,7 +36,7 @@ import {
 import * as THREE from "three";
 import type { StationId, ZoneId } from "@/config/rig";
 import type { LiveAlert } from "@/types";
-import { STATION_IDS, SENSOR_3D_NODES, ZONES } from "@/config/rig";
+import { STATION_IDS, SENSOR_3D_NODES, ZONE_LEAK_NODES, ZONES } from "@/config/rig";
 import { useHydroStore } from "@/store/hydroStore";
 import { useNow } from "@/hooks/useNow";
 import {
@@ -252,6 +252,8 @@ interface HoloSyncMetrics {
 interface HologramProjectionProps {
   stationId: StationId;
   zoneId: ZoneId;
+  /** Optional custom header label (e.g. "Z1 · S1→S2" for zone leak junctions) */
+  headerLabel?: string;
   anchorPos: [number, number, number];
   flow: number | null;
   pressure: number | null;
@@ -260,7 +262,7 @@ interface HologramProjectionProps {
   isStale?: boolean;
   portalRef?: React.RefObject<HTMLDivElement | null>;
   onClick: () => void;
-  /** Present when this station has an active leak alert */
+  /** Present when this node has an active leak alert */
   activeAlert?: import("@/types").LiveAlert;
 }
 
@@ -563,6 +565,7 @@ function HoloBeamAndRays({
 function HologramProjection({
   stationId,
   zoneId,
+  headerLabel,
   anchorPos,
   flow,
   pressure,
@@ -819,7 +822,7 @@ function HologramProjection({
                       textShadow: "0 0 6px rgba(252,165,165,0.6)",
                     }}
                   >
-                    {stationId} · Z{zoneId}
+                    {headerLabel ?? `${stationId} · Z${zoneId}`}
                   </span>
                   {activeAlert.si != null && (
                     <span
@@ -985,7 +988,7 @@ function HologramProjection({
                         textShadow: `0 0 6px ${theme.glow}`,
                       }}
                     >
-                      {stationId} · Z{zoneId}
+                      {headerLabel ?? `${stationId} · Z${zoneId}`}
                     </span>
                   </div>
                   {isStale ? (
@@ -1283,17 +1286,301 @@ function SensorNodeOverlay({
   );
 }
 
+// ─── Exact 3D Zone Leak Overlay (anchored on the PVC Tee leak valve) ────────
+const LEAK_DROP_COUNT = 28;
+
+interface SprayDropSeed {
+  age: number;
+  life: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
+function createSpraySeeds(outwardDir: [number, number, number]): SprayDropSeed[] {
+  return Array.from({ length: LEAK_DROP_COUNT }, (_, i) => {
+    const a = ((i * 137.5) % 360) * (Math.PI / 180);
+    const spread = 0.08 + ((i * 7) % 10) * 0.016;
+    const forward = 0.42 + ((i * 13) % 10) * 0.045;
+    return {
+      age: (i / LEAK_DROP_COUNT) * 0.55,
+      life: 0.48 + ((i * 11) % 7) * 0.04,
+      vx: Math.cos(a) * spread,
+      vy: 0.14 + Math.abs(Math.sin(a)) * 0.12,
+      vz: outwardDir[2] * forward + Math.sin(a) * spread * 0.35,
+    };
+  });
+}
+
+function writeDropPositions(
+  buf: Float32Array,
+  seeds: readonly SprayDropSeed[],
+  orificePos: readonly [number, number, number]
+) {
+  const [ox, oy, oz] = orificePos;
+  for (let i = 0; i < seeds.length; i++) {
+    const d = seeds[i];
+    const t = d.age;
+    const base = i * 3;
+    buf[base] = ox + d.vx * t;
+    buf[base + 1] = Math.max(0.012, oy + d.vy * t - 1.55 * t * t);
+    buf[base + 2] = oz + d.vz * t;
+  }
+}
+
+interface LeakSprayPlumeProps {
+  orificePos: [number, number, number];
+  outwardDir: [number, number, number];
+  floorRingPos: [number, number, number];
+  severity: "low" | "medium" | "high";
+}
+
+function LeakSprayPlume({
+  orificePos,
+  outwardDir,
+  floorRingPos,
+  severity,
+}: LeakSprayPlumeProps) {
+  const geoRef = useRef<THREE.BufferGeometry | null>(null);
+  const pulseFloorRef = useRef<THREE.Mesh | null>(null);
+  const reticleRef = useRef<THREE.Mesh | null>(null);
+
+  const [initData] = useState(() => {
+    const seeds = createSpraySeeds(outwardDir);
+    const positions = new Float32Array(LEAK_DROP_COUNT * 3);
+    writeDropPositions(positions, seeds, orificePos);
+    return { seeds, positions };
+  });
+  const seedsRef = useRef<SprayDropSeed[]>(initData.seeds);
+
+  useEffect(() => {
+    seedsRef.current = createSpraySeeds(outwardDir);
+  }, [outwardDir]);
+
+  useFrame(({ clock }, delta) => {
+    const dt = Math.min(delta, 0.05);
+    const speedMult = severity === "high" ? 1.25 : severity === "medium" ? 1.0 : 0.8;
+
+    const posAttr = geoRef.current?.attributes.position as
+      | THREE.BufferAttribute
+      | undefined;
+    const buf = posAttr ? (posAttr.array as Float32Array) : null;
+
+    if (buf && posAttr) {
+      const seeds = seedsRef.current;
+      for (let i = 0; i < LEAK_DROP_COUNT; i++) {
+        const d = seeds[i];
+        d.age += dt * speedMult;
+        if (d.age >= d.life) {
+          d.age %= d.life;
+        }
+      }
+      writeDropPositions(buf, seeds, orificePos);
+      posAttr.needsUpdate = true;
+    }
+
+    if (pulseFloorRef.current) {
+      const wave = (clock.elapsedTime * 1.15) % 1;
+      const sc = 0.65 + wave * 0.9;
+      pulseFloorRef.current.scale.set(sc, sc, 1);
+      const mat = pulseFloorRef.current.material as THREE.MeshBasicMaterial;
+      mat.opacity = (1 - wave) * 0.72;
+    }
+
+    if (reticleRef.current) {
+      const beat = 1 + Math.sin(clock.elapsedTime * 5.2) * 0.12;
+      reticleRef.current.scale.set(beat, beat, 1);
+    }
+  });
+
+  const [ox, oy, oz] = orificePos;
+  const mouthZ = oz + outwardDir[2] * 0.008;
+
+  return (
+    <group>
+      {/* Glowing leak breach sphere centered inside the exact Tee nozzle mouth */}
+      <mesh position={[ox, oy, mouthZ]} raycast={noRaycast}>
+        <sphereGeometry args={[0.068, 20, 20]} />
+        <meshStandardMaterial
+          color="#ef4444"
+          emissive="#dc2626"
+          emissiveIntensity={1.7}
+          roughness={0.2}
+        />
+      </mesh>
+
+      {/* Vertical target reticle framing the Tee mouth opening */}
+      <mesh ref={reticleRef} position={[ox, oy, mouthZ]} raycast={noRaycast}>
+        <ringGeometry args={[0.092, 0.122, 32]} />
+        <meshBasicMaterial
+          color="#fca5a5"
+          transparent
+          opacity={0.95}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+        />
+      </mesh>
+
+      {/* Animated water droplets spraying out of the leaking Tee nozzle */}
+      <points frustumCulled={false} raycast={noRaycast} renderOrder={4}>
+        <bufferGeometry ref={geoRef}>
+          <bufferAttribute attach="attributes-position" args={[initData.positions, 3]} />
+        </bufferGeometry>
+        <pointsMaterial
+          size={0.055}
+          color="#7dd3fc"
+          transparent
+          opacity={0.9}
+          depthWrite={false}
+          sizeAttenuation
+        />
+      </points>
+
+      {/* Static danger ring + animated expanding radar ripple flush on the testboard mat */}
+      <mesh
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[floorRingPos[0], floorRingPos[1] - 0.001, floorRingPos[2]]}
+        raycast={noRaycast}
+      >
+        <ringGeometry args={[0.36, 0.44, 36]} />
+        <meshBasicMaterial
+          color="#dc2626"
+          transparent
+          opacity={0.62}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+        />
+      </mesh>
+      <mesh
+        ref={pulseFloorRef}
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={floorRingPos}
+        raycast={noRaycast}
+      >
+        <ringGeometry args={[0.3, 0.36, 36]} />
+        <meshBasicMaterial
+          color="#f87171"
+          transparent
+          opacity={0.7}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+        />
+      </mesh>
+    </group>
+  );
+}
+
+interface ZoneLeakOverlayProps {
+  zoneId: ZoneId;
+  alert: LiveAlert;
+  flow: number | null;
+  pressure: number | null;
+  isSelected: boolean;
+  portalRef?: React.RefObject<HTMLDivElement | null>;
+  onHoverChange: (hovered: boolean) => void;
+  onClick: () => void;
+}
+
+function ZoneLeakOverlay({
+  zoneId,
+  alert,
+  flow,
+  pressure,
+  isSelected,
+  portalRef,
+  onHoverChange,
+  onClick,
+}: ZoneLeakOverlayProps) {
+  const leakNode = ZONE_LEAK_NODES[zoneId];
+  const zoneMeta = ZONES.find((z) => z.id === zoneId) ?? ZONES[0];
+  const [ex, ey, ez] = leakNode.emitterPos;
+  const [ox, oy, oz] = leakNode.orificePos;
+
+  const tracePts = useMemo(
+    () => [
+      [ex, ey + 0.004, ez] as [number, number, number],
+      [ox, ey + 0.004, oz] as [number, number, number],
+      [ox, oy, oz] as [number, number, number],
+    ],
+    [ex, ey, ez, ox, oy, oz]
+  );
+
+  const headerLabel = `Z${zoneId} · ${zoneMeta.stationA}→${zoneMeta.stationB}`;
+
+  return (
+    <group>
+      {/* Clickable hit volume spanning this zone's T-junction valve & nozzle */}
+      <mesh
+        position={[ox, 0.25, (ez + oz) * 0.5]}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          onHoverChange(true);
+        }}
+        onPointerOut={(e) => {
+          e.stopPropagation();
+          onHoverChange(false);
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (e.delta > 5) return;
+          onClick();
+        }}
+      >
+        <boxGeometry args={[0.95, 0.85, 0.95]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+      </mesh>
+
+      {/* Red pointer trace linking the Tee crown hologram emitter to the exact breach nozzle */}
+      <Line
+        points={tracePts}
+        color="#f87171"
+        lineWidth={2.2}
+        transparent
+        opacity={0.92}
+        raycast={noRaycast}
+      />
+
+      {/* Exact Tee nozzle breach marker, expanding floor ring & 3D leak spray */}
+      <LeakSprayPlume
+        orificePos={leakNode.orificePos}
+        outwardDir={leakNode.outwardDir}
+        floorRingPos={leakNode.floorRingPos}
+        severity={alert.severity}
+      />
+
+      {/* Dramatic crimson LEAK DETECTED Hologram centered flush on top of the exact leaking Tee */}
+      <HologramProjection
+        stationId={zoneMeta.stationB}
+        zoneId={zoneId}
+        headerLabel={headerLabel}
+        anchorPos={leakNode.emitterPos}
+        flow={flow}
+        pressure={pressure}
+        status="alert"
+        isSelected={isSelected}
+        portalRef={portalRef}
+        onClick={onClick}
+        activeAlert={alert}
+      />
+    </group>
+  );
+}
+
 // ─── Zone alert banner ───────────────────────────────────────────────────────
 interface ZoneAlertBannerProps {
   zoneId: ZoneId;
   leakRate: number;
   si: number;
+  onFocus?: () => void;
 }
 
-function ZoneAlertBanner({ zoneId, leakRate, si }: ZoneAlertBannerProps) {
+function ZoneAlertBanner({ zoneId, leakRate, si, onFocus }: ZoneAlertBannerProps) {
   const zone = ZONES.find((z) => z.id === zoneId);
   return (
-    <div
+    <button
+      type="button"
+      onClick={onFocus}
+      title={`Focus 3D camera on Zone ${zoneId} leak junction`}
       style={{
         background: "#fef2f2",
         border: "1.5px solid #fecaca",
@@ -1303,6 +1590,7 @@ function ZoneAlertBanner({ zoneId, leakRate, si }: ZoneAlertBannerProps) {
         alignItems: "center",
         gap: "8px",
         boxShadow: "0 2px 8px rgba(220,38,38,0.15)",
+        cursor: onFocus ? "pointer" : "default",
       }}
     >
       <span
@@ -1326,7 +1614,7 @@ function ZoneAlertBanner({ zoneId, leakRate, si }: ZoneAlertBannerProps) {
           {zone.stationA} → {zone.stationB}
         </span>
       )}
-    </div>
+    </button>
   );
 }
 
@@ -1342,12 +1630,14 @@ function CameraRigController({
   controlsRef,
   glideActiveRef,
   focusStation,
+  focusZone,
   presetMode,
   presetNonce,
 }: {
   controlsRef: React.RefObject<OrbitControlsImpl | null>;
   glideActiveRef: React.RefObject<boolean>;
   focusStation: StationId | null;
+  focusZone: ZoneId | null;
   presetMode: CameraPresetMode;
   presetNonce: number;
 }) {
@@ -1361,7 +1651,7 @@ function CameraRigController({
     const state = animStateRef.current;
     if (!state.hasInitialized) {
       state.hasInitialized = true;
-      if (!focusStation && presetNonce === 0) return;
+      if (!focusStation && !focusZone && presetNonce === 0) return;
     }
 
     if (focusStation) {
@@ -1370,6 +1660,13 @@ function CameraRigController({
       const lookX = node.pipeX + 0.28;
       state.goalTarget.set(lookX, 0.55, lz);
       state.goalPos.set(lookX + 0.75, 2.35, lz + 3.15);
+    } else if (focusZone) {
+      const leakNode = ZONE_LEAK_NODES[focusZone];
+      const [ex, , ez] = leakNode.emitterPos;
+      const [, , oz] = leakNode.orificePos;
+      const midZ = (ez + oz) * 0.5;
+      state.goalTarget.set(ex, 0.45, midZ);
+      state.goalPos.set(ex + 0.48, 2.25, midZ + 2.95);
     } else if (presetMode === "top") {
       state.goalTarget.set(...TOP_TARGET);
       state.goalPos.set(...TOP_CAM_POS);
@@ -1378,7 +1675,7 @@ function CameraRigController({
       state.goalPos.set(...OVERVIEW_CAM_POS);
     }
     glideActiveRef.current = true;
-  }, [focusStation, presetMode, presetNonce, glideActiveRef]);
+  }, [focusStation, focusZone, presetMode, presetNonce, glideActiveRef]);
 
   useFrame((_, delta) => {
     const ctrl = controlsRef.current;
@@ -1428,6 +1725,18 @@ function useIsClient() {
   return useSyncExternalStore(emptySubscribe, () => true, () => false);
 }
 
+function resolveAlertZoneId(alert: LiveAlert): ZoneId {
+  if (alert.zoneId != null && alert.zoneId >= 1 && alert.zoneId <= 3) {
+    return alert.zoneId;
+  }
+  const numericZone = Number(alert.zoneId);
+  if (numericZone >= 4) return 3;
+  const byDownstream = ZONES.find((z) => z.stationB === alert.stationId);
+  if (byDownstream) return byDownstream.id;
+  const byUpstream = ZONES.find((z) => z.stationA === alert.stationId);
+  return byUpstream?.id ?? 1;
+}
+
 export function Pipeline3DCanvas({
   selectedStationId,
   selectedZoneId,
@@ -1442,7 +1751,12 @@ export function Pipeline3DCanvas({
   const mounted = useIsClient();
   const nowMs = useNow(5000);
   const [hoveredStation, setHoveredStation] = useState<StationId | null>(null);
+  const [hoveredZone, setHoveredZone] = useState<ZoneId | null>(null);
   const [localPinnedStation, setLocalPinnedStation] = useState<StationId | null>(null);
+  const [localZonePin, setLocalZonePin] = useState<{
+    zoneId: ZoneId | null;
+    syncedExternal: ZoneId | null | undefined;
+  } | null>(null);
   const [presetMode, setPresetMode] = useState<CameraPresetMode>("overview");
   const [presetNonce, setPresetNonce] = useState(0);
   const [modelLoaded, setModelLoaded] = useState(false);
@@ -1453,7 +1767,6 @@ export function Pipeline3DCanvas({
   const stations = useHydroStore((s) => s.stations);
   const alerts = useHydroStore((s) => s.alerts);
   const kpi = useHydroStore((s) => s.kpi);
-  const activeAlerts = alerts.filter((a) => a.status === "active");
   const liveFlow: [number, number, number, number] = [
     stations.find((s) => s.id === "S1")?.latestFlow ?? 0,
     stations.find((s) => s.id === "S2")?.latestFlow ?? 0,
@@ -1492,20 +1805,48 @@ export function Pipeline3DCanvas({
     !isStaleData && (waterFlow.some((f) => f > 0.05) || waterPumpOn);
 
   // Never display LEAK DETECTED alerts on the 3D canvas when the pipeline has no flow
-  const rawDisplayedAlerts =
-    isPlaybackMode && overrideAlerts != null ? overrideAlerts : activeAlerts;
-  const displayedAlerts = isNoFlowCondition(waterFlow, waterPumpOn ? "ON" : "OFF")
-    ? []
-    : rawDisplayedAlerts;
+  const noFlowSuppressed = isNoFlowCondition(waterFlow, waterPumpOn ? "ON" : "OFF");
+  const zoneAlertsToRender = useMemo(() => {
+    if (noFlowSuppressed) return [] as Array<[ZoneId, LiveAlert]>;
+    const rawDisplayedAlerts =
+      isPlaybackMode && overrideAlerts != null
+        ? overrideAlerts
+        : alerts.filter((a) => a.status === "active");
+    const byZone = new Map<ZoneId, LiveAlert>();
+    for (const a of rawDisplayedAlerts) {
+      const zid = resolveAlertZoneId(a);
+      if (!byZone.has(zid)) byZone.set(zid, a);
+    }
+    return [...byZone.entries()];
+  }, [noFlowSuppressed, isPlaybackMode, overrideAlerts, alerts]);
 
   const activeStation =
     selectedStationId !== undefined ? selectedStationId : localPinnedStation;
-  const focusStation: StationId | null =
-    activeStation ??
-    (selectedZoneId != null ? (`S${selectedZoneId}` as StationId) : null);
+  const effectiveLocalZone =
+    localZonePin && localZonePin.syncedExternal === selectedZoneId
+      ? localZonePin.zoneId
+      : undefined;
+  const activeZone: ZoneId | null =
+    effectiveLocalZone !== undefined ? effectiveLocalZone : (selectedZoneId ?? null);
+
+  const focusStation: StationId | null = activeStation ?? null;
+  const focusZone: ZoneId | null = activeStation ? null : activeZone;
+
+  const clearPinnedStation = () => {
+    if (selectedStationId === undefined) {
+      setLocalPinnedStation(null);
+    }
+    onSelectStation?.(null);
+  };
+
+  const clearAllFocus = () => {
+    clearPinnedStation();
+    setLocalZonePin({ zoneId: null, syncedExternal: selectedZoneId });
+  };
 
   const selectOrToggleStation = (sid: StationId) => {
     const next = activeStation === sid ? null : sid;
+    setLocalZonePin({ zoneId: null, syncedExternal: selectedZoneId });
     if (selectedStationId === undefined) {
       setLocalPinnedStation(next);
     }
@@ -1515,11 +1856,13 @@ export function Pipeline3DCanvas({
     onSelectStation?.(next);
   };
 
-  const clearPinnedStation = () => {
-    if (selectedStationId === undefined) {
-      setLocalPinnedStation(null);
+  const selectOrToggleZone = (zid: ZoneId) => {
+    const next = focusZone === zid ? null : zid;
+    clearPinnedStation();
+    setLocalZonePin({ zoneId: next, syncedExternal: selectedZoneId });
+    if (next === null) {
+      setPresetMode("overview");
     }
-    onSelectStation?.(null);
   };
 
   const hasLiveReadings = stations.some(
@@ -1527,21 +1870,20 @@ export function Pipeline3DCanvas({
   );
 
   const legAlerts: [boolean, boolean, boolean, boolean] = STATION_IDS.map((sid) => {
-    return displayedAlerts.some((a) => {
-      if (a.stationId === sid) return true;
-      const zone = ZONES.find((z) => z.id === a.zoneId);
+    return zoneAlertsToRender.some(([zid]) => {
+      const zone = ZONES.find((z) => z.id === zid);
       return zone != null && zone.stationB === sid;
     });
   }) as [boolean, boolean, boolean, boolean];
 
   const handleResetView = () => {
-    clearPinnedStation();
+    clearAllFocus();
     setPresetMode("overview");
     setPresetNonce((n) => n + 1);
   };
 
   const handleTopView = () => {
-    clearPinnedStation();
+    clearAllFocus();
     setPresetMode((prev) => (prev === "top" ? "overview" : "top"));
     setPresetNonce((n) => n + 1);
   };
@@ -1590,7 +1932,7 @@ export function Pipeline3DCanvas({
         height: 520,
         borderRadius: 16,
         overflow: "hidden",
-        cursor: hoveredStation ? "pointer" : "grab",
+        cursor: hoveredStation || hoveredZone ? "pointer" : "grab",
         background:
           "linear-gradient(160deg, #EEF6FA 0%, #DFF5FF 55%, #F4FAFD 100%)",
       }}
@@ -1625,8 +1967,8 @@ export function Pipeline3DCanvas({
             type="button"
             onClick={handleResetView}
             style={{
-              background: focusStation === null && presetMode === "overview" ? "#0076A0" : "transparent",
-              color: focusStation === null && presetMode === "overview" ? "#ffffff" : "#2D5A7A",
+              background: focusStation === null && focusZone === null && presetMode === "overview" ? "#0076A0" : "transparent",
+              color: focusStation === null && focusZone === null && presetMode === "overview" ? "#ffffff" : "#2D5A7A",
               border: "none",
               borderRadius: 16,
               padding: "3px 9px",
@@ -1662,12 +2004,13 @@ export function Pipeline3DCanvas({
           })}
         </div>
 
-        {displayedAlerts.slice(0, 2).map((alert) => (
+        {zoneAlertsToRender.slice(0, 2).map(([zid, alert]) => (
           <ZoneAlertBanner
             key={alert.id}
-            zoneId={(alert.zoneId ?? 1) as ZoneId}
+            zoneId={zid}
             leakRate={alert.leakRate ?? 0}
             si={alert.si ?? 0}
+            onFocus={() => selectOrToggleZone(zid)}
           />
         ))}
       </div>
@@ -1691,7 +2034,7 @@ export function Pipeline3DCanvas({
             display: "flex",
             alignItems: "center",
             gap: 5,
-            background: presetMode === "top" && !focusStation ? "#0076A0" : "rgba(255,255,255,0.9)",
+            background: presetMode === "top" && !focusStation && !focusZone ? "#0076A0" : "rgba(255,255,255,0.9)",
             border: "1px solid #C8E5F2",
             borderRadius: 20,
             padding: "4px 10px",
@@ -1887,7 +2230,7 @@ export function Pipeline3DCanvas({
           dpr={[1, 3]}
           camera={{ position: OVERVIEW_CAM_POS, fov: 40, near: 0.1, far: 100 }}
           gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
-          onPointerMissed={clearPinnedStation}
+          onPointerMissed={clearAllFocus}
         >
           {/* Bright studio lighting */}
           <ambientLight intensity={1.1} color="#f0f8ff" />
@@ -1957,6 +2300,7 @@ export function Pipeline3DCanvas({
             controlsRef={controlsRef}
             glideActiveRef={glideActiveRef}
             focusStation={focusStation}
+            focusZone={focusZone}
             presetMode={presetMode}
             presetNonce={presetNonce}
           />
@@ -1977,20 +2321,6 @@ export function Pipeline3DCanvas({
 
             {STATION_IDS.map((sid, idx) => {
               const stationData = stations.find((s) => s.id === sid);
-              const stationAlert = displayedAlerts.find((a) => a.stationId === sid);
-              const nodeZoneId = SENSOR_3D_NODES[sid].zoneId;
-              const zone = ZONES.find((z) => z.id === nodeZoneId);
-              const zoneAlert = zone
-                ? displayedAlerts.find((a) => a.zoneId === zone.id)
-                : undefined;
-              // Match alert strictly to upstream/target station in playback mode so localized HUD shines accurately
-              const matchedAlert = isPlaybackMode
-                ? stationAlert
-                : stationAlert ?? zoneAlert;
-              const hasAlert = Boolean(matchedAlert);
-              const isZoneHighlighted =
-                selectedZoneId != null && nodeZoneId === selectedZoneId;
-
               const nodeFlow =
                 isPlaybackMode && overrideFlow
                   ? overrideFlow[idx]
@@ -2006,9 +2336,9 @@ export function Pipeline3DCanvas({
                   stationId={sid}
                   flow={nodeFlow}
                   pressure={nodePressure}
-                  status={hasAlert ? "alert" : isStaleData ? "warning" : "normal"}
+                  status={isStaleData ? "warning" : "normal"}
                   isHovered={hoveredStation === sid}
-                  isSelected={activeStation === sid || isZoneHighlighted}
+                  isSelected={activeStation === sid}
                   isStale={isStaleData}
                   portalRef={holoPortalRef}
                   onHoverChange={(hovered) =>
@@ -2017,7 +2347,39 @@ export function Pipeline3DCanvas({
                     )
                   }
                   onClick={() => selectOrToggleStation(sid)}
-                  activeAlert={matchedAlert}
+                />
+              );
+            })}
+
+            {/* ── Localized Leak Alert 3D Design anchored at exact physical PVC Tee location ── */}
+            {zoneAlertsToRender.map(([zid, alert]) => {
+              const zoneMeta = ZONES.find((z) => z.id === zid) ?? ZONES[0];
+              const targetIdx = STATION_IDS.indexOf(zoneMeta.stationB);
+              const stationData = stations.find((s) => s.id === zoneMeta.stationB);
+              const leakFlow =
+                isPlaybackMode && overrideFlow && targetIdx >= 0
+                  ? overrideFlow[targetIdx]
+                  : (stationData?.latestFlow ?? null);
+              const leakPressure =
+                isPlaybackMode && overridePressure && targetIdx >= 0
+                  ? overridePressure[targetIdx]
+                  : (stationData?.latestPressure ?? null);
+
+              return (
+                <ZoneLeakOverlay
+                  key={`zone-leak-${zid}`}
+                  zoneId={zid}
+                  alert={alert}
+                  flow={leakFlow}
+                  pressure={leakPressure}
+                  isSelected={focusZone === zid}
+                  portalRef={holoPortalRef}
+                  onHoverChange={(hovered) =>
+                    setHoveredZone((prev) =>
+                      hovered ? zid : prev === zid ? null : prev
+                    )
+                  }
+                  onClick={() => selectOrToggleZone(zid)}
                 />
               );
             })}

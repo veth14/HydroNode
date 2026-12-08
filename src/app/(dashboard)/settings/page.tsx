@@ -72,7 +72,7 @@ const SENSOR_DATA_COLUMNS = [
   { col: "status", type: "varchar(50)", role: "Normal / Leak / SensorFailure verdict" },
   { col: "flow1 – flow4", type: "double precision ×4", role: "Hall-effect flow rates S1–S4 (L/min)" },
   { col: "pressure1 – pressure4", type: "double precision ×4", role: "12-bit ADC readings S1–S4 → bar" },
-  { col: "localization", type: "varchar(50)", role: "Predicted leak zone (Zone1–Zone4 / None)" },
+  { col: "localization", type: "varchar(50)", role: "Predicted leak zone (Zone1–Zone3 / None)" },
   { col: "confidence", type: "double precision", role: "ML model confidence (0–100%)" },
   { col: "pump_status", type: "varchar(20)", role: "Relay ON / OFF state + LAG() transitions" },
 ] as const;
@@ -202,7 +202,9 @@ export default function SettingsPage() {
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                 {STATION_IDS.map((sid, idx) => {
                   const st = stations?.find((s) => s.id === sid);
-                  const zone = ZONES[idx];
+                  const adjZones = ZONES.filter((z) => z.stationA === sid || z.stationB === sid)
+                    .map((z) => `Z${z.id}`)
+                    .join(" · ");
                   const colNum = idx + 1;
                   return (
                     <div
@@ -245,7 +247,7 @@ export default function SettingsPage() {
                         </div>
                         <div className="flex justify-between">
                           <span className="text-slate-500">Boundary:</span>
-                          <span className="font-mono text-sky-700">Zone {zone?.id ?? colNum}</span>
+                          <span className="font-mono text-sky-700">{adjZones}</span>
                         </div>
                       </div>
                     </div>
@@ -270,7 +272,7 @@ export default function SettingsPage() {
                     <span>Normal / Monitoring</span>
                   </div>
                   <p className="text-slate-600 leading-relaxed">
-                    All 4 zones marked nominal; active alerts stay 0; live status displays online telemetry.
+                    All 3 zones marked nominal; active alerts stay 0; live status displays online telemetry.
                   </p>
                 </div>
 

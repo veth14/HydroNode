@@ -1,7 +1,7 @@
 // src/store/hydroStore.ts
 // Zustand store for HydroNode client state.
 // Live-only mode — no simulation injection.
-// 4 zones, 4 stations (S1–S4), 8 sensors (flow + pressure, no vibration yet).
+// 3 zones (S1→S2, S2→S3, S3→S4), 4 stations (S1–S4), 8 sensors (flow + pressure, no vibration yet).
 
 import { create } from "zustand";
 import { setAlarmActive } from "@/lib/sound";

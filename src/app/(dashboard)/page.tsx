@@ -1,7 +1,7 @@
 "use client";
 // src/app/(dashboard)/page.tsx
 // HydroNode SCADA Dashboard — Metro Pacific Water
-// Live-only mode: 4 zones, 4 junctions × 2 sensors (flow + pressure) = 8 sensors.
+// Live-only mode: 3 zones (S1→S2, S2→S3, S3→S4), 4 junctions × 2 sensors (flow + pressure) = 8 sensors.
 // Time Machine: replay calibrated preset scenarios or live DB history on the 3D canvas.
 
 import { useState, useCallback } from "react";
@@ -141,7 +141,7 @@ export default function NetworkOverviewPage() {
   const activeAlerts = isReplayActive
     ? tmFrame.alerts
     : alerts.filter((a) => a.status === "active");
-  const totalZones = 4;
+  const totalZones = ZONES.length;
   const totalSensors = 8; // 4 junctions × 2 (flow + pressure)
 
   const selectedZoneData = selectedZone ? ZONES.find((z) => z.id === selectedZone) : null;
@@ -240,7 +240,7 @@ export default function NetworkOverviewPage() {
                   No new data &gt;1m · paused at last recorded check
                 </span>
               ) : (
-                <span style={{ color: "#019FD7", fontWeight: 600 }}>4 zones · 8 sensors live</span>
+                <span style={{ color: "#019FD7", fontWeight: 600 }}>{totalZones} zones · {totalSensors} sensors live</span>
               )}
             </p>
           </div>
@@ -295,7 +295,7 @@ export default function NetworkOverviewPage() {
         />
         <Stat
           label="Active Stations"
-          value={`${isReplayActive ? (tmFrame.pumpOn ? totalZones : 0) : Math.min(STATION_IDS.length, kpi?.stationsOnline ?? 0)} / ${STATION_IDS.length}`}
+          value={`${isReplayActive ? (tmFrame.pumpOn ? STATION_IDS.length : 0) : Math.min(STATION_IDS.length, kpi?.stationsOnline ?? 0)} / ${STATION_IDS.length}`}
           tone={isStale ? "warning" : "default"}
           icon={<Radio className="w-4 h-4" />}
           trend={{
@@ -363,7 +363,7 @@ export default function NetworkOverviewPage() {
               )}
             </div>
           }
-          subtitle={`Real-time 3D physical rig · 4 sensor stations · 4 zones monitored (4×2 Bi-Modal — Flow + Pressure)`}
+          subtitle={`Real-time 3D physical rig · ${STATION_IDS.length} sensor stations · ${totalZones} zones monitored (4×2 Bi-Modal — Flow + Pressure)`}
           action={
             <div className="flex items-center gap-2">
               {/* Time Machine toggle */}

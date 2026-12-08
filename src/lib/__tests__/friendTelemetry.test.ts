@@ -57,11 +57,12 @@ test("normalizeConfidence01 supports both 0..100 and 0..1 scales", () => {
   assert.equal(normalizeConfidence01(null), 0);
 });
 
-test("parseLocalizationZone parses Zone1..Zone4 variants cleanly", () => {
+test("parseLocalizationZone parses Zone1..Zone3 variants cleanly and clamps S4 to Zone 3", () => {
   assert.equal(parseLocalizationZone("Zone1"), 1);
   assert.equal(parseLocalizationZone("Zone 3"), 3);
   assert.equal(parseLocalizationZone("Sensor 2"), 2);
-  assert.equal(parseLocalizationZone("S4"), 4);
+  assert.equal(parseLocalizationZone("S4"), 3);
+  assert.equal(parseLocalizationZone("Zone4"), 3);
   assert.equal(parseLocalizationZone("None"), null);
   assert.equal(parseLocalizationZone(null), null);
 });

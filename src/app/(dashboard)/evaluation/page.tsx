@@ -265,11 +265,11 @@ export default function EvaluationPage() {
                   Live Rig: 4 Stations × 2 Sensors (Bi-Modal)
                 </span>
                 <Badge variant={architectureMode === "4x2" ? "accent" : "neutral"} size="sm">
-                  8 Transducers · 4 Zones
+                  8 Transducers · 3 Zones
                 </Badge>
               </div>
               <ul className="mt-3 space-y-1.5 text-xs text-slate-600">
-                <li>• <strong>Active Stations:</strong> S1, S2, S3, S4 across 4 serpentine PVC loops.</li>
+                <li>• <strong>Active Stations:</strong> S1, S2, S3, S4 bounding 3 monitored PVC zones (S1→S2, S2→S3, S3→S4).</li>
                 <li>• <strong>Sensors per Station:</strong> Flow (Hall / EL817) + Pressure (ADS1115 I²C ADC).</li>
                 <li>• <strong>Hydraulic Localization:</strong> Real-time inter-station flow delta (ΔQ) + pressure drop Severity Index (ΔP / P₀).</li>
                 <li>• <strong>Edge Bus:</strong> ESP32-S3 live HTTP ingest over <code>/api/ingest</code>.</li>

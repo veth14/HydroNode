@@ -13,6 +13,7 @@ import {
   PIPE_CENTER_Y,
   PIPE_OUTER_RADIUS,
 } from "../pipeWaterMath";
+import { SENSOR_3D_NODES, ZONES, ZONE_IDS, ZONE_LEAK_NODES } from "../../config/rig";
 
 // Exact measured world bounds of Blue_PVC_Pipes_Mesh in Pipeline3DCanvas
 const BLUE_PIPE_BOUNDS = {
@@ -115,4 +116,45 @@ test("computeLegHydraulicTargets distinguishes dry, pump-ON nominal, choked Zone
     pumpOffGravity.worldSpeed < nominal.worldSpeed,
     `gravity worldSpeed=${pumpOffGravity.worldSpeed.toFixed(2)} should be < pump-ON worldSpeed=${nominal.worldSpeed.toFixed(2)}`
   );
+});
+
+test("ZONES and ZONE_LEAK_NODES define 3 physical Tee junctions (S1->S2, S2->S3, S3->S4)", () => {
+  assert.deepEqual([...ZONE_IDS], [1, 2, 3]);
+  assert.equal(ZONES.length, 3);
+  assert.deepEqual(
+    ZONES.map((z) => [z.id, z.stationA, z.stationB]),
+    [
+      [1, "S1", "S2"],
+      [2, "S2", "S3"],
+      [3, "S3", "S4"],
+    ]
+  );
+
+  const s1x = SENSOR_3D_NODES.S1.pipeX;
+  const s2x = SENSOR_3D_NODES.S2.pipeX;
+  const s3x = SENSOR_3D_NODES.S3.pipeX;
+  const s4x = SENSOR_3D_NODES.S4.pipeX;
+
+  assert.equal(Object.keys(ZONE_LEAK_NODES).length, 3);
+
+  // Zone 1: Top-left U-turn Tee (midpoint between S1 and S2, nozzle points -Z)
+  assert.equal(ZONE_LEAK_NODES[1].hasPhysicalTee, true);
+  assert.ok(Math.abs(ZONE_LEAK_NODES[1].emitterPos[0] - (s1x + s2x) / 2) < 0.01);
+  assert.equal(ZONE_LEAK_NODES[1].outwardDir[2], -1);
+  assert.ok(ZONE_LEAK_NODES[1].orificePos[2] < BLUE_PIPE_BOUNDS.minZ);
+  assert.ok(ZONE_LEAK_NODES[1].emitterPos[1] > 0.312);
+
+  // Zone 2: Bottom-middle U-turn Tee (midpoint between S2 and S3, nozzle points +Z)
+  assert.equal(ZONE_LEAK_NODES[2].hasPhysicalTee, true);
+  assert.ok(Math.abs(ZONE_LEAK_NODES[2].emitterPos[0] - (s2x + s3x) / 2) < 0.01);
+  assert.equal(ZONE_LEAK_NODES[2].outwardDir[2], 1);
+  assert.ok(ZONE_LEAK_NODES[2].orificePos[2] > BLUE_PIPE_BOUNDS.maxZ);
+  assert.ok(ZONE_LEAK_NODES[2].emitterPos[1] > 0.312);
+
+  // Zone 3: Top-right U-turn Tee (midpoint between S3 and S4, nozzle points -Z)
+  assert.equal(ZONE_LEAK_NODES[3].hasPhysicalTee, true);
+  assert.ok(Math.abs(ZONE_LEAK_NODES[3].emitterPos[0] - (s3x + s4x) / 2) < 0.01);
+  assert.equal(ZONE_LEAK_NODES[3].outwardDir[2], -1);
+  assert.ok(ZONE_LEAK_NODES[3].orificePos[2] < BLUE_PIPE_BOUNDS.minZ);
+  assert.ok(ZONE_LEAK_NODES[3].emitterPos[1] > 0.312);
 });

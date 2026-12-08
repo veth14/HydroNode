@@ -62,13 +62,18 @@ export function normalizeConfidence01(raw: number | null | undefined): number {
   return n > 1 ? Math.min(1, n / 100) : Math.min(1, n);
 }
 
-/** Extract ZoneId (1..4) from firmware localization strings like "Zone1", "Zone 2", "Sensor 3", "S3". */
+/** Extract ZoneId (1..3) from firmware localization strings like "Zone1", "Zone 2", "Sensor 3", "S3". */
 export function parseLocalizationZone(loc: string | null | undefined): ZoneId | null {
   if (!loc) return null;
-  const match = loc.match(/(?:zone|z|sensor|pipe|s)\s*([1-4])/i);
-  if (!match) return null;
-  const num = Number(match[1]);
-  return num >= 1 && num <= 4 ? (num as ZoneId) : null;
+  const match = loc.match(/(?:zone|z|sensor|pipe|s)\s*([1-3])\b/i);
+  if (match) {
+    return Number(match[1]) as ZoneId;
+  }
+  // Map terminal downstream sensor/zone 4 to Zone 3 (S3 → S4) since only 3 physical zones exist
+  if (/(?:zone|z|sensor|pipe|s)\s*4\b/i.test(loc)) {
+    return 3;
+  }
+  return null;
 }
 
 /** Normalize pump_status varchar ("ON" | "OFF") safely. */
@@ -229,7 +234,7 @@ export function evaluateFriendRowAnomaly(row: FriendSensorRow): {
   let zoneId = parseLocalizationZone(row.localization);
   if (zoneId === null) {
     const inferred = localizeZone(flows);
-    zoneId = (inferred >= 1 && inferred <= 4 ? inferred : 1) as ZoneId;
+    zoneId = (inferred >= 1 && inferred <= 3 ? inferred : 1) as ZoneId;
   }
 
   const zoneMeta = zoneId != null ? ZONES.find((z) => z.id === zoneId) : undefined;

@@ -1,5 +1,5 @@
 // src/db/seed.ts
-// Seeds stations S1–S4, zones 1–4, and default live calibration settings.
+// Seeds stations S1–S4, zones 1–3, and default live calibration settings.
 // Run: npm run db:seed
 
 import { neon } from "@neondatabase/serverless";
@@ -20,14 +20,14 @@ async function main() {
         id,
         name: `Station ${id}`,
         zoneUpstream: idx > 0 ? idx : null,
-        zoneDownstream: idx + 1,
+        zoneDownstream: idx < 3 ? idx + 1 : null,
         status: "offline",
         samplingMode: "normal",
       }))
     )
     .onConflictDoNothing();
 
-  console.log("Seeding zones 1–4…");
+  console.log("Seeding zones 1–3…");
   await db
     .insert(schema.zones)
     .values(

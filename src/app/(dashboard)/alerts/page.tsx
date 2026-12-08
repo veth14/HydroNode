@@ -9,7 +9,7 @@ import { useState, useEffect, useMemo } from "react";
 import useSWR from "swr";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { STATION_IDS, ZONES } from "@/config/rig";
+import { STATION_IDS, ZONE_IDS, ZONES } from "@/config/rig";
 import { formatPhtDateTime, formatPhtTime } from "@/lib/friendTelemetry";
 import type { LiveAlert } from "@/types";
 import {
@@ -392,7 +392,7 @@ export default function AlertsPage() {
           className="border border-slate-200 rounded-xl px-3 py-1.5 bg-slate-50 text-slate-800 font-medium shadow-2xs focus:outline-none cursor-pointer"
         >
           <option value="all">All Zones</option>
-          {[1, 2, 3, 4].map((z) => (
+          {ZONE_IDS.map((z) => (
             <option key={z} value={z}>
               Zone {z}
             </option>

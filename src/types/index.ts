@@ -1,9 +1,9 @@
 // src/types/index.ts
 // Shared TypeScript types used across the app.
-// Live-only 4-zone, 4-station (8-sensor) setup: Flow + Pressure per junction.
+// Live-only 3-zone (S1→S2, S2→S3, S3→S4), 4-station (8-sensor) setup: Flow + Pressure per junction.
 
 export type StationId = "S1" | "S2" | "S3" | "S4";
-export type ZoneId = 1 | 2 | 3 | 4;
+export type ZoneId = 1 | 2 | 3;
 export type StationStatus = "online" | "offline" | "alert" | "elevated";
 export type ZoneStatus = "healthy" | "alert" | "warning";
 export type SamplingMode = "normal" | "elevated";
